@@ -1,0 +1,190 @@
+<!--
+  Pokédex - Single-file web app (index.html)
+  Ahora la búsqueda consulta toda la lista de Pokémon (con un dataset global de nombres).
+  - Al escribir, si encuentra coincidencias fuera de la página actual, salta automáticamente a la página donde está el primer resultado.
+-->
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pokédex - Proyecto</title>
+  <style>
+    /* estilos iguales que antes */
+    :root{
+      --bg: #f5f7fb;
+      --card: #ffffff;
+      --accent: #ef5350;
+      --muted: #6b7280;
+      --shadow: 0 6px 18px rgba(15,23,42,0.08);
+      --radius: 12px;
+      --maxw: 1100px;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial;background:linear-gradient(180deg,var(--bg),#eef2f6);color:#0f172a;padding:24px;display:flex;justify-content:center}
+    .container{width:100%;max-width:var(--maxw)}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px}
+    h1{font-size:1.4rem;margin:0;display:flex;align-items:center;gap:12px}
+    .logo{width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,#ffcb05,#ef5350);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;box-shadow:var(--shadow)}
+    .controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .search{display:flex;align-items:center;background:var(--card);padding:8px 12px;border-radius:10px;box-shadow:var(--shadow)}
+    .search input{border:0;outline:0;background:transparent;font-size:0.95rem}
+    .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:12px}
+    @media(max-width:1000px){.grid{grid-template-columns:repeat(3,1fr)}}
+    @media(max-width:700px){.grid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:420px){.grid{grid-template-columns:repeat(1,1fr)}}
+    .card{background:var(--card);border-radius:var(--radius);padding:12px;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:var(--shadow);transition:transform .14s ease}
+    .card:hover{transform:translateY(-6px)}
+    .poke-img{width:120px;height:120px;display:flex;align-items:center;justify-content:center;padding:6px;cursor:pointer}
+    .poke-img img{max-width:100%;max-height:100%}
+    .poke-name{font-weight:600;text-transform:capitalize}
+    .meta{font-size:0.85rem;color:var(--muted)}
+    .pagination{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:18px}
+    .btn{background:var(--card);border-radius:10px;padding:8px 12px;border:0;cursor:pointer;box-shadow:var(--shadow)}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    footer{margin-top:20px;text-align:center;color:var(--muted);font-size:0.85rem}
+    .empty{padding:30px;text-align:center;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1><span class="logo">PK</span> Pokédex - Consumir PokeAPI</h1>
+      <div class="controls">
+        <div class="search" role="search">
+          <input id="searchInput" type="text" placeholder="Buscar Pokémon (en toda la Pokédex)" aria-label="Buscar Pokémon">
+        </div>
+        <div class="meta" id="pageInfo">Cargando...</div>
+      </div>
+    </header>
+
+    <main>
+      <section id="list" class="grid" aria-live="polite"></section>
+      <div id="empty" class="empty" style="display:none">No se encontraron Pokémon.</div>
+      <nav class="pagination" aria-label="Paginación">
+        <button id="prevBtn" class="btn">« Anterior</button>
+        <div id="pages" style="display:flex;gap:6px;align-items:center"></div>
+        <button id="nextBtn" class="btn">Siguiente »</button>
+      </nav>
+    </main>
+
+  </div>
+
+  <script>
+    const API_BASE = 'https://pokeapi.co/api/v2';
+    const PAGE_SIZE = 20;
+
+    let currentOffset = 0;
+    let totalCount = 0;
+    let currentPokemons = [];
+    let allPokemonList = []; // dataset global de nombres
+
+    const listEl = document.getElementById('list');
+    const pageInfo = document.getElementById('pageInfo');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const pagesEl = document.getElementById('pages');
+    const emptyEl = document.getElementById('empty');
+    const searchInput = document.getElementById('searchInput');
+
+    document.addEventListener('DOMContentLoaded', async ()=>{
+      // primero, obtener lista global de nombres
+      const data = await fetchJson(`${API_BASE}/pokemon?limit=100000&offset=0`);
+      if(data){ allPokemonList = data.results; totalCount = data.count; }
+      loadPage(currentOffset);
+      prevBtn.addEventListener('click', ()=>changePage(-1));
+      nextBtn.addEventListener('click', ()=>changePage(1));
+      searchInput.addEventListener('input', onSearch);
+    });
+
+    async function fetchJson(url){
+      try{
+        const res = await fetch(url);
+        if(!res.ok) throw new Error('Error fetch');
+        return await res.json();
+      }catch(e){ console.error(e); return null; }
+    }
+
+    async function loadPage(offset){
+      pageInfo.textContent = 'Cargando...';
+      listEl.innerHTML = '';
+      emptyEl.style.display = 'none';
+
+      const listUrl = `${API_BASE}/pokemon?offset=${offset}&limit=${PAGE_SIZE}`;
+      const data = await fetchJson(listUrl);
+      if(!data){ pageInfo.textContent = 'Error'; return; }
+
+      const results = data.results;
+      try{
+        const details = await Promise.all(results.map(r=>fetchJson(r.url)));
+        currentPokemons = details.map(d=>({name:d.name,id:d.id,image:d.sprites?.other?.['official-artwork']?.front_default||d.sprites?.front_default||''}));
+      }catch(e){
+        currentPokemons = results.map(r=>({name:r.name,id:'',image:''}));
+      }
+      renderCurrentPage();
+      renderPagination();
+    }
+
+    function renderCurrentPage(){
+      listEl.innerHTML = '';
+      if(currentPokemons.length===0){emptyEl.style.display='block'}else{emptyEl.style.display='none'}
+      for(const p of currentPokemons){
+        const card=document.createElement('article');card.className='card';
+        const imgWrap=document.createElement('div');imgWrap.className='poke-img';
+        const img=document.createElement('img');img.alt=p.name;img.src=p.image;img.loading='lazy';
+        img.addEventListener('click',()=>{if(p.image)window.open(p.image,'_blank','noopener')});
+        imgWrap.appendChild(img);
+        const nameEl=document.createElement('div');nameEl.className='poke-name';nameEl.textContent=p.name;
+        const meta=document.createElement('div');meta.className='meta';meta.textContent=p.id?`#${p.id}`:'';
+        card.appendChild(imgWrap);card.appendChild(nameEl);card.appendChild(meta);
+        listEl.appendChild(card);
+      }
+      const start=currentOffset+1,end=Math.min(currentOffset+PAGE_SIZE,totalCount);
+      pageInfo.textContent=`Mostrando ${start}–${end} de ${totalCount}`;
+    }
+
+    function renderPagination(){
+      const totalPages=Math.ceil(totalCount/PAGE_SIZE);
+      const currentPage=Math.floor(currentOffset/PAGE_SIZE)+1;
+      prevBtn.disabled=currentPage===1;
+      nextBtn.disabled=currentPage===totalPages;
+      pagesEl.innerHTML='';
+      const createPageBtn=(num,active=false)=>{const b=document.createElement('button');b.className='btn';b.textContent=num;if(active)b.style.fontWeight='700';b.addEventListener('click',()=>{currentOffset=(num-1)*PAGE_SIZE;loadPage(currentOffset)});return b}
+      if(totalPages<=7){for(let i=1;i<=totalPages;i++)pagesEl.appendChild(createPageBtn(i,i===currentPage));}
+      else{
+        const startPage=Math.max(1,currentPage-2);
+        const endPage=Math.min(totalPages,currentPage+2);
+        if(startPage>1)pagesEl.appendChild(createPageBtn(1));
+        if(startPage>2){const d=document.createElement('div');d.textContent='...';pagesEl.appendChild(d)}
+        for(let i=startPage;i<=endPage;i++)pagesEl.appendChild(createPageBtn(i,i===currentPage));
+        if(endPage<totalPages-1){const d=document.createElement('div');d.textContent='...';pagesEl.appendChild(d)}
+        if(endPage<totalPages)pagesEl.appendChild(createPageBtn(totalPages));
+      }
+    }
+
+    function changePage(step){
+      const newOffset=currentOffset+step*PAGE_SIZE;
+      if(newOffset<0||newOffset>=totalCount)return;
+      currentOffset=newOffset;loadPage(currentOffset);
+    }
+
+    function onSearch(){
+      const q=searchInput.value.trim().toLowerCase();
+      if(!q){renderCurrentPage();return;}
+      const match=allPokemonList.find(p=>p.name.includes(q));
+      if(match){
+        // calcular la página donde está el pokemon
+        const index=allPokemonList.indexOf(match);
+        const page=Math.floor(index/PAGE_SIZE);
+        currentOffset=page*PAGE_SIZE;
+        loadPage(currentOffset);
+      }else{
+        listEl.innerHTML='';
+        emptyEl.style.display='block';
+        pageInfo.textContent='No encontrado';
+      }
+    }
+  </script>
+</body>
+</html>
